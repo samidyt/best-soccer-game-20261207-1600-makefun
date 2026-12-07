@@ -1,111 +1,76 @@
-// Keyboard and mouse, read once a frame. Keys are tracked by code so WASD and
-// arrows both work; mouse clicks are reported as a fresh press each frame.
-export const ACTION_PASS = 'pass';
-export const ACTION_SHOOT = 'shoot';
-export const ACTION_SPRINT = 'sprint';
-export const ACTION_CONFIRM = 'confirm';
-export const ACTION_PAUSE = 'pause';
-export const ACTION_MUTE = 'mute';
-
-const KEY_BINDINGS = {
-  KeyJ: ACTION_PASS,
-  KeyZ: ACTION_PASS,
-  Space: ACTION_PASS,
-  KeyK: ACTION_SHOOT,
-  KeyX: ACTION_SHOOT,
-  ShiftLeft: ACTION_SPRINT,
-  ShiftRight: ACTION_SPRINT,
-  Enter: ACTION_CONFIRM,
-  NumpadEnter: ACTION_CONFIRM,
-  KeyP: ACTION_PAUSE,
-  Escape: ACTION_PAUSE,
-  KeyM: ACTION_MUTE,
-};
-
-const MOVE_KEYS = {
-  KeyW: [0, -1],
-  ArrowUp: [0, -1],
-  KeyS: [0, 1],
-  ArrowDown: [0, 1],
-  KeyA: [-1, 0],
-  ArrowLeft: [-1, 0],
-  KeyD: [1, 0],
-  ArrowRight: [1, 0],
-};
+// Stadium Strikers — keyboard and mouse input. Tracks held keys, edge
+// presses (a key that went down since the last frame was consumed), and
+// clicks translated into canvas coordinates.
 
 export function createInput(canvas) {
-  const held = new Set();
-  const pressed = new Set();
-  const move = { x: 0, y: 0 };
-  const mouse = { x: 0, y: 0, clicked: false, inside: false };
+  const keys = new Set();
+  const justPressed = new Set();
+  const justReleased = new Set();
+  const clicks = [];
 
-  function onKeyDown(event) {
-    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(event.code)) {
-      event.preventDefault();
-    }
-    if (event.repeat) return;
-    held.add(event.code);
-    const action = KEY_BINDINGS[event.code];
-    if (action) pressed.add(action);
+  function onKeyDown(e) {
+    const gameKeys = ['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+    if (gameKeys.includes(e.code)) e.preventDefault();
+    if (e.repeat) return;
+    keys.add(e.code);
+    justPressed.add(e.code);
   }
-  function onKeyUp(event) {
-    held.delete(event.code);
+  function onKeyUp(e) {
+    keys.delete(e.code);
+    justReleased.add(e.code);
   }
-  function updateMouse(event) {
+  function onPointerDown(e) {
     const rect = canvas.getBoundingClientRect();
-    const scaleX = canvas.width / rect.width;
-    const scaleY = canvas.height / rect.height;
-    mouse.x = (event.clientX - rect.left) * scaleX;
-    mouse.y = (event.clientY - rect.top) * scaleY;
-    mouse.inside = true;
-  }
-  function onMouseMove(event) {
-    updateMouse(event);
-  }
-  function onMouseDown(event) {
-    updateMouse(event);
-    mouse.clicked = true;
-  }
-  function onBlur() {
-    held.clear();
+    const x = ((e.clientX - rect.left) / rect.width) * canvas.width;
+    const y = ((e.clientY - rect.top) / rect.height) * canvas.height;
+    clicks.push({ x, y });
   }
 
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
-  window.addEventListener('blur', onBlur);
-  canvas.addEventListener('mousemove', onMouseMove);
-  canvas.addEventListener('mousedown', onMouseDown);
+  canvas.addEventListener('pointerdown', onPointerDown);
 
   return {
-    /** Movement direction this frame, normalised, from WASD or arrows. */
-    moveDirection() {
+    isDown(code) {
+      return keys.has(code);
+    },
+    // Movement axes from WASD or the arrow keys, each -1..1.
+    axes() {
       let x = 0;
       let y = 0;
-      for (const code of held) {
-        const dir = MOVE_KEYS[code];
-        if (dir) {
-          x += dir[0];
-          y += dir[1];
-        }
-      }
-      const len = Math.hypot(x, y);
-      return len > 0 ? { x: x / len, y: y / len } : { x: 0, y: 0 };
+      if (keys.has('KeyA') || keys.has('ArrowLeft')) x -= 1;
+      if (keys.has('KeyD') || keys.has('ArrowRight')) x += 1;
+      if (keys.has('KeyW') || keys.has('ArrowUp')) y -= 1;
+      if (keys.has('KeyS') || keys.has('ArrowDown')) y += 1;
+      return { x, y };
     },
-    held(action) {
-      for (const code of held) if (KEY_BINDINGS[code] === action) return true;
-      return false;
+    sprinting() {
+      return keys.has('ShiftLeft') || keys.has('ShiftRight');
     },
-    /** True once, on the frame the key went down. */
-    pressed(action) {
-      return pressed.has(action);
+    shootHeld() {
+      return keys.has('KeyK') || keys.has('KeyX');
     },
-    mouse() {
-      return mouse;
+    // Edge presses since the last consume, then clears them.
+    consumeEdges() {
+      const out = {
+        pass: justPressed.has('KeyJ') || justPressed.has('Space'),
+        shootReleased: justReleased.has('KeyK') || justReleased.has('KeyX'),
+        pause: justPressed.has('KeyP'),
+        mute: justPressed.has('KeyM'),
+        start: justPressed.has('Space') || justPressed.has('Enter'),
+        diff1: justPressed.has('Digit1'),
+        diff2: justPressed.has('Digit2'),
+        diff3: justPressed.has('Digit3'),
+      };
+      justPressed.clear();
+      justReleased.clear();
+      return out;
     },
-    /** Call at the end of each frame: fresh presses last one frame only. */
-    endFrame() {
-      pressed.clear();
-      mouse.clicked = false;
+    // Clicks since the last consume, in canvas coordinates.
+    consumeClicks() {
+      const out = clicks.slice();
+      clicks.length = 0;
+      return out;
     },
   };
 }

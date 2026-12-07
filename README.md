@@ -4,44 +4,49 @@
 [![rank](https://make.fun/badge/best-soccer-game-20261207-1600/samidyt/best-soccer-game-20261207-1600-makefun/rank.svg)](https://make.fun/bounty/best-soccer-game-20261207-1600)
 [![reward](https://make.fun/badge/best-soccer-game-20261207-1600/samidyt/best-soccer-game-20261207-1600-makefun/reward.svg)](https://make.fun/bounty/best-soccer-game-20261207-1600)
 
-Five-a-side football in a desktop browser, from static files, no network.
-You are the Crimson Comets; beat the Azure Arrows in one 3-minute match.
+Five-a-side football in a desktop browser — no build step, no network, no
+files beyond this repo. You are the **Crimson Comets** (red) against the
+**Azure Arrows** (blue, AI). One 3-minute match; most goals wins.
 
-## Play
+## How to play
 
-```sh
-node serve.ts
-# open http://localhost:8080
-```
+Serve it locally with `node serve.ts`, then open http://localhost:8080.
 
-- **WASD / Arrows** — move (the gold-ringed player is yours; control switches to whoever is nearest the ball when you defend)
-- **J / Space** — pass to the most open teammate
-- **K / X** — shoot; hold to charge for a rising, harder shot
-- **Shift** — sprint (drains stamina, shown under your player)
-- **P / Esc** — pause · **M** — mute
+- **Move:** WASD or arrow keys. The gold ring marks the player you control;
+  it switches to whoever is nearest the ball when you are defending.
+- **Pass:** J or Space.
+- **Shoot:** hold K or X to charge, release to shoot — a fuller charge is a
+  harder, rising shot.
+- **Sprint:** hold Shift. Sprinting drains the stamina bar under your
+  player; ease off to recover it.
+- **Pause:** P. **Mute:** M.
+- **Difficulty:** pick Amateur, Pro or Legend on the title screen (or press
+  1 / 2 / 3), then Space or KICK OFF.
 
-Pick a difficulty on the title screen — Amateur, Pro or Legend — then kick off.
-Goals, throw-ins, corners and goal kicks all work; the crowd cheers, the
-whistle blows, and full time brings the result and the match stats.
+## What is in the game
+
+- Full match flow: kick-off, goals, throw-ins, corners, goal kicks, keeper
+  saves, and a full-time screen with match stats and a Play Again button.
+- Keepers who read the shot and dive at where the ball will cross the line
+  (and sometimes guess wrong), defenders who press and tackle the ball
+  loose, and team-mates who make runs and take passes.
+- Synthesised crowd noise, whistles and kicks (WebAudio — no audio files),
+  an event feed, and a live scoreboard with the match clock.
+- Screenshot scenes at `?shot=start|play|goal|end&seed=7` simulate the real
+  rules forward with both teams on AI autopilot.
 
 ## Layout
 
-- `main.ts` — the hand-in program: copies `game/` and `screenshots/` to `/output` and writes `dossier.json`
-- `game/index.html` + `game/src/` — the game itself, plain ES modules:
-  - `config.js` — tuning, pitch, teams, difficulties
-  - `world.js` — the match: kick-off, clock, goals, restarts, full time, stats
-  - `physics.js` — ball flight, dribbling, tackling, kicks, posts, goal line
-  - `ai.js` — team shape, pressing, keeper, carrier decisions, passing and shooting
-  - `render.js` — stadium, pitch, players, ball, scoreboard, screens
-  - `audio.js` — synthesised kicks, whistles and crowd (WebAudio, no files)
-  - `input.js` — keyboard and mouse
-  - `shots.js` — the screenshot scenes (`?shot=start|play|goal|end`)
-  - `main.js` — boot and the fixed-step loop
-- `screenshots/` — four real renders of the game's own code
-- `vendor/makefun-game.ts` — the kit's library, unchanged
-- `shots.json` — the four screenshot scenes and their seeds
-
-## Entry
-
-Built for the [make.fun](https://make.fun/bounty/best-soccer-game-20261207-1600)
-“Make the best soccer game” bounty. MIT licensed.
+- `main.ts` — hand-in program: copies `game/` and `screenshots/` to
+  `/output` and writes `dossier.json` with the vendored make.fun library.
+- `serve.ts` — tiny static server for local play.
+- `game/index.html` + `game/src/` — the game, plain ES modules, no library:
+  `config.js` (tuning, teams, difficulty), `world.js` (match, clock, goals,
+  restarts, stats), `physics.js` (ball flight, dribble, tackle, posts, goal
+  line), `ai.js` (team shape, pressing, keeper, carrier decisions),
+  `render.js` (stadium, pitch, players, HUD, screens), `audio.js`
+  (synthesised sounds), `input.js` (keyboard and mouse), `shots.js`
+  (screenshot scenes), `main.js` (boot and fixed-step loop), `random.js`
+  (seeded RNG).
+- `screenshots/` — four real renders of the game, 1280x720 JPEG.
+- `vendor/makefun-game.ts` — the kit's library, unchanged.

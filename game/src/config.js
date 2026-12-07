@@ -1,98 +1,117 @@
-// Stadium Strikers — every tuning number, colour and dimension in one place.
-// The play area is a fixed 1280x720 logical pitch; the renderer scales it to
-// the window, so no rule below depends on the screen size.
-export const VIEW = { width: 1280, height: 720 };
+// Stadium Strikers — tuning, teams, pitch and difficulty.
+// All numbers are in pitch units: the pitch is 1000 x 640, goals on the
+// left (x = 0, defended by the home side) and right (x = 1000).
 
-// The pitch itself, inside the stadium surround.
-export const PITCH = { x: 70, y: 108, width: 1140, height: 552 };
-export const PITCH_CENTRE = { x: PITCH.x + PITCH.width / 2, y: PITCH.y + PITCH.height / 2 };
-
-// Goals sit on the pitch's left and right edges. The mouth is the opening;
-// the crossbar is low on purpose so a rising shot can still fly over it.
-export const GOAL = { mouth: 168, depth: 30, crossbar: 92 };
-export const GOAL_Y0 = PITCH_CENTRE.y - GOAL.mouth / 2;
-export const GOAL_Y1 = PITCH_CENTRE.y + GOAL.mouth / 2;
-
-/** The simulation's fixed step, in seconds: 60 updates a second whatever the display's rate. */
-export const STEP = 1 / 60;
-
-/** One period, in match seconds. A full match is a single 3-minute period. */
-export const MATCH_SECONDS = 180;
-
-/** Seconds the referee holds the whistle before kick-off, and after a goal. */
-export const COUNTDOWN_SECONDS = 3;
-export const GOAL_CELEBRATION_SECONDS = 2.6;
-/** Seconds a throw-in / goal-kick / corner restart banner shows. */
-export const RESTART_SECONDS = 1.1;
-
-export const PLAYER = {
-  radius: 15,
-  walkSpeed: 235,
-  sprintSpeed: 330,
-  accel: 2600,
-  staminaMax: 100,
-  sprintDrain: 34,
-  staminaRegen: 22,
-  kickCooldown: 0.28,
-  tackleCooldown: 0.9,
-};
-
-export const BALL = {
-  radius: 9,
-  // Rolling friction: velocity kept per second while on the ground.
-  groundKeep: 0.42,
-  airKeep: 0.985,
-  gravity: 1500,
-  bounce: 0.42,
-  // A dribbled ball rides this far ahead of its owner's feet.
-  dribbleGap: 19,
-  passSpeed: 560,
-  shootMin: 560,
-  shootMax: 880,
-  maxSpeed: 1150,
-};
+export const PITCH_W = 1000;
+export const PITCH_H = 640;
+export const GOAL_HALF = 85; // half the width of the goal mouth
+export const GOAL_DEPTH = 36; // how far the net sticks out past the line
+export const CROSSBAR = 64; // ball height that still counts as under the bar
+export const POST_R = 7;
+export const BALL_R = 9;
+export const PLAYER_R = 16;
+export const MATCH_SECONDS = 180; // a 3-minute match
+export const COUNTDOWN_SECONDS = 1.8;
+export const GOAL_BANNER_SECONDS = 1.6;
+export const RESTART_SECONDS = 1.0;
+export const CANVAS_W = 1280;
+export const CANVAS_H = 720;
 
 export const TEAMS = {
-  home: { key: 'home', name: 'COMETS', full: 'Crimson Comets', colour: '#e23b3b', dark: '#8f1d1d', trim: '#ffd23e', attacks: 1 },
-  away: { key: 'away', name: 'ARROWS', full: 'Azure Arrows', colour: '#2f6fe0', dark: '#173a7d', trim: '#ffffff', attacks: -1 },
+  home: {
+    key: 'home',
+    name: 'Crimson Comets',
+    short: 'CRI',
+    color: '#e63946',
+    dark: '#8d0801',
+    trim: '#ffd166',
+    attacksRight: true,
+  },
+  away: {
+    key: 'away',
+    name: 'Azure Arrows',
+    short: 'AZU',
+    color: '#4361ee',
+    dark: '#14213d',
+    trim: '#90e0ef',
+    attacksRight: false,
+  },
 };
 
-/** Formation spots, as fractions of the pitch from the team's own goal line. */
+// Base formation for the home side (attacks right). The away side mirrors x.
 export const FORMATION = [
-  { role: 'GK', x: 0.045, y: 0.5 },
-  { role: 'DF', x: 0.24, y: 0.24 },
-  { role: 'DF', x: 0.24, y: 0.76 },
-  { role: 'MF', x: 0.48, y: 0.5 },
-  { role: 'FW', x: 0.68, y: 0.5 },
+  { role: 'GK', x: 56, y: 320 },
+  { role: 'DF', x: 268, y: 168 },
+  { role: 'DF', x: 268, y: 472 },
+  { role: 'MF', x: 468, y: 320 },
+  { role: 'FW', x: 636, y: 320 },
 ];
 
 export const DIFFICULTY = {
-  amateur: { label: 'Amateur', aiSpeed: 0.82, aiReact: 0.55, aiShoot: 0.5, gkReach: 0.8 },
-  pro: { label: 'Pro', aiSpeed: 0.95, aiReact: 0.8, aiShoot: 0.75, gkReach: 1.0 },
-  legend: { label: 'Legend', aiSpeed: 1.06, aiReact: 1.0, aiShoot: 0.95, gkReach: 1.18 },
+  amateur: {
+    key: 'amateur',
+    label: 'Amateur',
+    blurb: 'Gentle keepers, slower rivals',
+    aiSpeed: 0.84,
+    aiReact: 0.65,
+    keeperSkill: 0.68,
+    aiShot: 0.5,
+    aiPass: 0.75,
+    tackle: 0.38,
+  },
+  pro: {
+    key: 'pro',
+    label: 'Pro',
+    blurb: 'A fair fight, end to end',
+    aiSpeed: 0.96,
+    aiReact: 0.9,
+    keeperSkill: 0.9,
+    aiShot: 0.72,
+    aiPass: 0.9,
+    tackle: 0.52,
+  },
+  legend: {
+    key: 'legend',
+    label: 'Legend',
+    blurb: 'Ruthless AI, brick-wall keepers',
+    aiSpeed: 1.08,
+    aiReact: 1.15,
+    keeperSkill: 1.14,
+    aiShot: 0.92,
+    aiPass: 1.0,
+    tackle: 0.66,
+  },
 };
 
-export const PALETTE = {
-  surround: '#0d1f14',
-  stand: '#12291b',
-  board: '#0a0f0c',
-  stripeA: '#3da35a',
-  stripeB: '#35854b',
-  line: 'rgba(255,255,255,0.92)',
-  lineSoft: 'rgba(255,255,255,0.55)',
-  net: 'rgba(255,255,255,0.75)',
-  hud: '#101820',
-  hudEdge: '#2a3a46',
-  text: '#f4f7f2',
-  muted: '#aebfb2',
-  gold: '#ffd23e',
-  banner: '#101820',
+export const TUNING = {
+  gravity: 900, // ball vertical pull, units / s^2
+  walkSpeed: 214, // outfield walk speed, units / s
+  keeperSpeed: 208,
+  carrySpeed: 0.93, // carrier moves a little slower with the ball
+  sprintMult: 1.42,
+  staminaDrain: 30, // per second while sprinting
+  staminaRegen: 17, // per second while not sprinting
+  staminaMin: 100,
+  ballGroundFriction: 250, // deceleration while rolling
+  ballAirDrag: 46,
+  trapRadius: 32,
+  trapBallSpeed: 430, // a ball slower than this can be trapped
+  tackleRadius: 27,
+  tackleCooldown: 0.95,
+  tackleNoTrap: 0.7, // carrier cannot re-trap right after losing the ball
+  passNoTrap: 0.45, // passer cannot catch their own pass straight back
+  passSpeed: 560,
+  shotBaseSpeed: 520,
+  shotExtraSpeed: 380, // added at full charge
+  shootRange: 330, // AI starts thinking about shooting inside this
+  chargeSeconds: 0.85, // hold K/X this long for a full-power shot
 };
 
-export const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-
-/** Event-feed lines kept on screen, newest last. */
-export const FEED_MAX = 3;
-
-/** Where the best result is kept between visits (this browser only). */
-export const BEST_KEY = 'stadium-strikers.best';
+// Title-screen buttons, in canvas coordinates (1280 x 720).
+export const TITLE_BUTTONS = [
+  { key: 'amateur', x: 250, y: 428, w: 240, h: 62 },
+  { key: 'pro', x: 520, y: 428, w: 240, h: 62 },
+  { key: 'legend', x: 790, y: 428, w: 240, h: 62 },
+];
+export const TITLE_START_BUTTON = { x: 490, y: 522, w: 300, h: 64 };
+export const PLAY_AGAIN_BUTTON = { x: 490, y: 596, w: 300, h: 60 };

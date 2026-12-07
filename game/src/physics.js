@@ -1,258 +1,242 @@
-// Ball and player physics: one fixed step of movement, dribble, tackling,
-// kicks, bounces off the posts, and the goal line. Nothing here knows about
-// the score — the world decides what a crossing means.
-import { BALL, FORMATION, GOAL, GOAL_Y0, GOAL_Y1, PITCH, PITCH_CENTRE, PLAYER } from './config.js';
+// Stadium Strikers — ball physics and on-pitch contests.
+// Pure functions over the match state: no DOM, no canvas, no audio, so the
+// same code runs the live game and the headless screenshot simulations.
 
-export const EVENT_NONE = 0;
-export const EVENT_GOAL_HOME = 1;
-export const EVENT_GOAL_AWAY = 2;
-export const EVENT_THROW_IN = 4;
-export const EVENT_GOAL_KICK = 8;
-export const EVENT_CORNER = 16;
-export const EVENT_POST = 32;
+import {
+  BALL_R,
+  CROSSBAR,
+  GOAL_HALF,
+  PITCH_H,
+  PITCH_W,
+  POST_R,
+  TUNING,
+} from './config.js';
 
-function clamp(value, min, max) {
-  return value < min ? min : value > max ? max : value;
+export function clamp(v, lo, hi) {
+  return v < lo ? lo : v > hi ? hi : v;
 }
 
-export function distance(a, b) {
-  return Math.hypot(a.x - b.x, a.y - b.y);
+export function dist(ax, ay, bx, by) {
+  const dx = ax - bx;
+  const dy = ay - by;
+  return Math.sqrt(dx * dx + dy * dy);
 }
 
-/** Where a player stands at kick-off: `flip` mirrors the spot for the team defending the right goal. */
-export function formationSpot(team, index, flip) {
-  const f = FORMATION[index];
-  const x = flip ? PITCH.x + PITCH.width - f.x * PITCH.width : PITCH.x + f.x * PITCH.width;
-  return { x, y: PITCH.y + f.y * PITCH.height, face: team.attacks };
+export function ballSpeed(ball) {
+  return Math.sqrt(ball.vx * ball.vx + ball.vy * ball.vy);
 }
 
-/** Move a player toward `target` velocity with acceleration, clamped to the pitch. */
-export function movePlayer(player, vx, vy, dt) {
-  const speed = Math.hypot(vx, vy);
-  const max = player.sprinting && player.stamina > 1 ? PLAYER.sprintSpeed : PLAYER.walkSpeed;
-  const scale = speed > max ? max / speed : 1;
-  const wantX = vx * scale;
-  const wantY = vy * scale;
-  player.vx += clamp(wantX - player.vx, -PLAYER.accel * dt, PLAYER.accel * dt);
-  player.vy += clamp(wantY - player.vy, -PLAYER.accel * dt, PLAYER.accel * dt);
-  player.x = clamp(player.x + player.vx * dt, PITCH.x + PLAYER.radius, PITCH.x + PITCH.width - PLAYER.radius);
-  player.y = clamp(player.y + player.vy * dt, PITCH.y + PLAYER.radius, PITCH.y + PITCH.height - PLAYER.radius);
-  if (Math.hypot(player.vx, player.vy) > 12) {
-    player.faceX = player.vx / Math.hypot(player.vx, player.vy);
-    player.faceY = player.vy / Math.hypot(player.vx, player.vy);
+// Kick a loose or owned ball toward a target point. `lift` is the height the
+// ball should be at when it arrives: the vertical speed is solved from the
+// flight time, so a charged shot rises and drops onto the goal instead of
+// sailing over the bar.
+export function kickBall(ball, fromX, fromY, targetX, targetY, speed, lift, now, byPlayer) {
+  const d = Math.max(1, dist(fromX, fromY, targetX, targetY));
+  const t = d / speed;
+  ball.owner = null;
+  ball.x = fromX;
+  ball.y = fromY;
+  ball.vx = ((targetX - fromX) / t);
+  ball.vy = ((targetY - fromY) / t);
+  // A rising shot solves for the height at arrival; a ground pass (lift 0)
+  // just rolls, with no vertical speed at all.
+  ball.vz = lift > 0 ? (lift - ball.z + 0.5 * TUNING.gravity * t * t) / t : 0;
+  ball.lastTouch = byPlayer ? byPlayer.team : ball.lastTouch;
+  ball.kickedBy = byPlayer || null;
+  ball.passTarget = null;
+  ball.shot = false;
+  if (byPlayer) byPlayer.noTrapUntil = now + TUNING.passNoTrap;
+}
+
+// Keep the ball glued to its carrier's feet, a step ahead of them.
+export function glueBallToCarrier(ball, carrier) {
+  ball.x = carrier.x + carrier.fx * 17;
+  ball.y = carrier.y + carrier.fy * 17;
+  ball.z = 0;
+  ball.vx = 0;
+  ball.vy = 0;
+  ball.vz = 0;
+}
+
+const POSTS = [
+  { x: 0, y: PITCH_H / 2 - GOAL_HALF },
+  { x: 0, y: PITCH_H / 2 + GOAL_HALF },
+  { x: PITCH_W, y: PITCH_H / 2 - GOAL_HALF },
+  { x: PITCH_W, y: PITCH_H / 2 + GOAL_HALF },
+];
+
+// Advance a free ball one step. Returns an event when the ball leaves the
+// pitch or hits something notable, otherwise null. The goal-line check runs
+// BEFORE the goal-kick/corner check, so a ball crossing inside the mouth
+// always counts as a goal first.
+export function stepBall(state, dt) {
+  const ball = state.ball;
+  if (ball.owner) {
+    glueBallToCarrier(ball, ball.owner);
+    return null;
   }
-  if (player.sprinting && speed > 40) {
-    player.stamina = Math.max(0, player.stamina - PLAYER.sprintDrain * dt);
-  } else {
-    player.stamina = Math.min(PLAYER.staminaMax, player.stamina + PLAYER.staminaRegen * dt);
-  }
-}
 
-/**
- * One step of ball flight. Returns an event flag when the ball crosses a line:
- * a goal, a post, a throw-in, a corner or a goal kick. The ball is left where
- * the event found it; the world restarts play from there.
- */
-export function stepBall(ball, dt) {
-  if (ball.noTrapTimer > 0) ball.noTrapTimer -= dt;
   ball.x += ball.vx * dt;
   ball.y += ball.vy * dt;
   ball.z += ball.vz * dt;
-  const keep = ball.z > 1 ? BALL.airKeep : Math.pow(BALL.groundKeep, dt);
-  ball.vx *= keep;
-  ball.vy *= keep;
-  if (ball.z > 0) {
-    ball.vz -= BALL.gravity * dt;
-    if (ball.z <= 0) {
-      ball.z = 0;
-      ball.vz = -ball.vz * BALL.bounce;
-      if (Math.abs(ball.vz) < 60) ball.vz = 0;
-    }
-  } else {
+  ball.vz -= TUNING.gravity * dt;
+  if (ball.z <= 0) {
     ball.z = 0;
-    ball.vz = 0;
-  }
-  if (Math.hypot(ball.vx, ball.vy) < 4 && ball.z === 0) {
-    ball.vx = 0;
-    ball.vy = 0;
+    if (ball.vz < -70) ball.vz = -ball.vz * 0.45;
+    else ball.vz = 0;
   }
 
-  const leftGoal = PITCH.x;
-  const rightGoal = PITCH.x + PITCH.width;
-  const inMouth = ball.y > GOAL_Y0 && ball.y < GOAL_Y1;
-  const underBar = ball.z < GOAL.crossbar;
+  // Rolling friction on the ground, light drag in the air.
+  const speed = ballSpeed(ball);
+  if (speed > 0) {
+    const decel = (ball.z === 0 ? TUNING.ballGroundFriction : TUNING.ballAirDrag) * dt;
+    const next = Math.max(0, speed - decel);
+    ball.vx *= next / speed;
+    ball.vy *= next / speed;
+  }
 
-  // Goal posts: the ball pings off them instead of slipping through the frame.
-  for (const postY of [GOAL_Y0, GOAL_Y1]) {
-    for (const postX of [leftGoal, rightGoal]) {
-      const d = Math.hypot(ball.x - postX, ball.y - postY);
-      if (d < BALL.radius + 5 && ball.z < GOAL.crossbar + 20) {
-        const nx = (ball.x - postX) / (d || 1);
-        const ny = (ball.y - postY) / (d || 1);
-        const dot = ball.vx * nx + ball.vy * ny;
-        if (dot < 0) {
-          ball.vx -= 2 * dot * nx;
-          ball.vy -= 2 * dot * ny;
-          ball.vx *= 0.82;
-          ball.vy *= 0.82;
-        }
-        ball.x = postX + nx * (BALL.radius + 5);
-        ball.y = postY + ny * (BALL.radius + 5);
-        return EVENT_POST;
+  // Posts: a low ball bounces off the woodwork instead of passing through.
+  for (const post of POSTS) {
+    if (ball.z >= 78) continue;
+    const dx = ball.x - post.x;
+    const dy = ball.y - post.y;
+    const d = Math.sqrt(dx * dx + dy * dy);
+    const min = POST_R + BALL_R;
+    if (d > 0 && d < min) {
+      const nx = dx / d;
+      const ny = dy / d;
+      const dot = ball.vx * nx + ball.vy * ny;
+      if (dot < 0) {
+        ball.vx -= 2 * dot * nx;
+        ball.vy -= 2 * dot * ny;
+        ball.vx *= 0.82;
+        ball.vy *= 0.82;
       }
+      ball.x = post.x + nx * min;
+      ball.y = post.y + ny * min;
+      return { type: 'post', x: ball.x, y: ball.y };
     }
   }
 
-  if (ball.x < leftGoal - GOAL.depth && inMouth && underBar) return EVENT_GOAL_AWAY;
-  if (ball.x > rightGoal + GOAL.depth && inMouth && underBar) return EVENT_GOAL_HOME;
-  if (ball.x < leftGoal || ball.x > rightGoal) {
-    // Crossed a goal line. Inside the mouth and under the bar it is a goal
-    // the moment the ball is properly over the line; over the bar, or outside
-    // the mouth, it is dead — a goal kick or a corner by who touched it last.
-    if (inMouth && underBar) {
-      if (ball.x < leftGoal - 4) return EVENT_GOAL_AWAY;
-      if (ball.x > rightGoal + 4) return EVENT_GOAL_HOME;
-      return EVENT_NONE;
+  const cy = PITCH_H / 2;
+  // Goal lines first: inside the mouth and under the bar is a goal.
+  if (ball.x <= 0 || ball.x >= PITCH_W) {
+    const inMouth = Math.abs(ball.y - cy) < GOAL_HALF - 2;
+    if (inMouth && ball.z < CROSSBAR) {
+      return { type: 'goal', team: ball.x <= 0 ? 'away' : 'home', x: ball.x, y: ball.y };
     }
-    if (inMouth && !underBar) {
-      if (ball.x < leftGoal - 4 || ball.x > rightGoal + 4) {
-        const attacking = ball.x < leftGoal ? 'away' : 'home';
-        return ball.lastTouch === attacking ? EVENT_GOAL_KICK : EVENT_CORNER;
+    // Over the line outside the mouth (or over the bar): corner if a
+    // defender touched it last, otherwise a goal kick.
+    const defending = ball.x <= 0 ? 'home' : 'away';
+    const attacking = defending === 'home' ? 'away' : 'home';
+    if (ball.lastTouch === defending) {
+      return { type: 'corner', team: attacking, x: ball.x <= 0 ? 0 : PITCH_W, y: ball.y };
+    }
+    return { type: 'goalkick', team: defending, x: ball.x <= 0 ? 0 : PITCH_W, y: ball.y };
+  }
+  // Sidelines: a throw-in for the team that did not touch it last.
+  if (ball.y <= 0 || ball.y >= PITCH_H) {
+    const team = ball.lastTouch === 'home' ? 'away' : 'home';
+    return { type: 'throwin', team, x: clamp(ball.x, 30, PITCH_W - 30), y: ball.y <= 0 ? 0 : PITCH_H };
+  }
+  return null;
+}
+
+// Loose-ball contests. Every nearby player gets a try, nearest first —
+// never only the single nearest — so a keeper can still save a pass rolling
+// at goal even when a defender is marginally closer.
+export function tryTrap(state) {
+  const ball = state.ball;
+  // Above 74 no one can reach it — not even a diving keeper. Outfielders
+  // are gated lower, inside the loop, so a rising shot can still be saved.
+  if (ball.owner || ball.z > 74) return null;
+  const now = state.time;
+  const near = [];
+  for (const p of state.players) {
+    const d = dist(p.x, p.y, ball.x, ball.y);
+    // A diving keeper reaches a little further than a standing one.
+    const reach = TUNING.trapRadius + (p.role === 'GK' ? (p.diveT > 0 ? 14 : 8) : 0);
+    if (d < reach) near.push({ p, d });
+  }
+  if (near.length === 0) return null;
+  near.sort((a, b) => a.d - b.d);
+  const speed = ballSpeed(ball);
+  for (const { p } of near) {
+    if (now < p.noTrapUntil) continue;
+    if (p.role === 'GK') {
+      // A keeper smothers anything they can reach, diving or not. Shots
+      // travel up to ~900, so the catch window has to cover full-power
+      // efforts — positioning and the dive decide the save, not ball speed.
+      if (speed < 1050 && ball.z < 74) {
+        ball.owner = p;
+        ball.z = 0;
+        ball.vx = 0;
+        ball.vy = 0;
+        ball.vz = 0;
+        p.noTrapUntil = now + 0.2;
+        return { type: ball.shot ? 'save' : 'trap', player: p };
       }
-      return EVENT_NONE;
+      continue;
     }
-    if (ball.x < leftGoal) return ball.lastTouch === 'home' ? EVENT_CORNER : EVENT_GOAL_KICK;
-    return ball.lastTouch === 'away' ? EVENT_CORNER : EVENT_GOAL_KICK;
-  }
-  if (ball.y < PITCH.y || ball.y > PITCH.y + PITCH.height) return EVENT_THROW_IN;
-  return EVENT_NONE;
-}
-
-/**
- * The same line check for a ball being dribbled: a carrier can walk the ball
- * over the line, and that is a goal (or a dead ball) just as a shot is.
- * Called after dribbleBall; the ball does not move in this check.
- */
-export function lineEvent(ball) {
-  const leftGoal = PITCH.x;
-  const rightGoal = PITCH.x + PITCH.width;
-  const inMouth = ball.y > GOAL_Y0 && ball.y < GOAL_Y1;
-  const underBar = ball.z < GOAL.crossbar;
-  if (ball.x < leftGoal || ball.x > rightGoal) {
-    if (inMouth && underBar) {
-      if (ball.x < leftGoal - 4) return EVENT_GOAL_AWAY;
-      if (ball.x > rightGoal + 4) return EVENT_GOAL_HOME;
-      return EVENT_NONE;
+    // Outfielders can only trap a ball that is low enough to control.
+    if (ball.z > 34) continue;
+    if (speed < TUNING.trapBallSpeed) {
+      ball.owner = p;
+      ball.z = 0;
+      ball.vx = 0;
+      ball.vy = 0;
+      ball.vz = 0;
+      return { type: 'trap', player: p };
     }
-    if (inMouth && !underBar) {
-      if (ball.x < leftGoal - 4 || ball.x > rightGoal + 4) {
-        const attacking = ball.x < leftGoal ? 'away' : 'home';
-        return ball.lastTouch === attacking ? EVENT_GOAL_KICK : EVENT_CORNER;
-      }
-      return EVENT_NONE;
+    // A fast ball through a crowd: a defender may still get a foot to it.
+    if (state.rng.chance(0.05)) {
+      ball.vx = -ball.vx * 0.25 + state.rng.range(-90, 90);
+      ball.vy = -ball.vy * 0.25 + state.rng.range(-90, 90);
+      ball.vz = Math.abs(ball.vz) * 0.4 + 120;
+      ball.lastTouch = p.team;
+      p.noTrapUntil = now + 0.4;
+      return { type: 'block', player: p };
     }
-    if (ball.x < leftGoal) return ball.lastTouch === 'home' ? EVENT_CORNER : EVENT_GOAL_KICK;
-    return ball.lastTouch === 'away' ? EVENT_CORNER : EVENT_GOAL_KICK;
   }
-  if (ball.y < PITCH.y || ball.y > PITCH.y + PITCH.height) return EVENT_THROW_IN;
-  return EVENT_NONE;
+  return null;
 }
 
-/** A dribbled ball rides at its owner's feet and matches their pace. */
-export function dribbleBall(ball, owner) {
-  ball.x = owner.x + owner.faceX * BALL.dribbleGap;
-  ball.y = owner.y + owner.faceY * BALL.dribbleGap;
-  ball.z = 0;
-  ball.vx = owner.vx;
-  ball.vy = owner.vy;
-  ball.vz = 0;
-}
-
-/** Ground pass toward a point: flat, quick, and catchable by the receiver.
- * The passer cannot catch their own pass straight back: a short window in
- * which they may not trap it, or a keeper would pass to themselves forever. */
-export function passBall(ball, from, tx, ty) {
-  const dx = tx - ball.x;
-  const dy = ty - ball.y;
-  const len = Math.hypot(dx, dy) || 1;
-  const speed = Math.min(BALL.passSpeed + len * 0.35, 780);
-  ball.vx = (dx / len) * speed;
-  ball.vy = (dy / len) * speed;
-  ball.vz = 0;
-  ball.owner = null;
-  ball.lastTouch = from.team;
-  ball.passTo = null;
-  ball.noTrapPlayer = from;
-  ball.noTrapTimer = 0.35;
-}
-
-/**
- * Shoot toward a point on the goal line. `power` 0..1 sets the pace; the ball
- * rises on the way — high enough to read as a rising shot, low enough to stay
- * under the crossbar when it reaches the line. The lift is worked out from
- * the flight time to the target, not guessed.
- */
-export function shootBall(ball, from, tx, ty, power) {
-  const dx = tx - ball.x;
-  const dy = ty - ball.y;
-  const len = Math.hypot(dx, dy) || 1;
-  const speed = BALL.shootMin + (BALL.shootMax - BALL.shootMin) * power;
-  const flight = len / speed;
-  // Height at the target: a rising shot that is still under the bar.
-  const targetZ = 26 + power * 42;
-  const vz = (targetZ + 0.5 * BALL.gravity * flight * flight) / Math.max(flight, 0.08);
-  ball.vx = (dx / len) * speed;
-  ball.vy = (dy / len) * speed;
-  ball.vz = Math.min(Math.max(vz, 200), 720);
-  ball.owner = null;
-  ball.lastTouch = from.team;
-  ball.noTrapPlayer = from;
-  ball.noTrapTimer = 0.35;
-}
-
-/** A loose ball near a player's feet is trapped: it becomes theirs to dribble.
- * A keeper may claim a rising shot, an outfield player only a ball on the deck.
- * A player just tackled off the ball cannot snatch it straight back. */
-export function tryTrap(ball, player) {
-  if (ball.owner) return false;
-  if (ball.noTrapTimer > 0 && player === ball.noTrapPlayer) return false;
-  const zLimit = player.role === 'GK' ? 62 : 30;
-  const speedLimit = player.role === 'GK' ? 820 : 640;
-  if (ball.z > zLimit) return false;
-  if (distance(ball, player) > PLAYER.radius + BALL.radius + 6) return false;
-  const speed = Math.hypot(ball.vx, ball.vy);
-  if (speed > speedLimit) return false;
-  ball.owner = player;
-  ball.lastTouch = player.team;
-  // A first touch needs a moment to settle: the receiver gets a beat before
-  // pressure can force a pass out of them.
-  player.settleTimer = 0.6;
-  return true;
-}
-
-/** A defender shoulder-to-shoulder with the carrier can win it back. The ball
- * pops loose and the carrier is barred from re-trapping it for a moment, so
- * a tackle is a real turnover and not a one-step hiccup. */
-export function tryTackle(ball, defender, carrier) {
-  if (ball.owner !== carrier) return false;
-  if (defender.tackleTimer > 0) return false;
-  if (distance(defender, carrier) > PLAYER.radius * 2 + 8) return false;
-  defender.tackleTimer = PLAYER.tackleCooldown;
-  ball.owner = null;
-  // The ball spills loose slowly, in the direction of the challenge, so the
-  // tackler — who is right there — usually comes away with it. A tackle is
-  // a turnover, not a pass back to the team that had it.
-  const away = Math.atan2(ball.y - defender.y, ball.x - defender.x);
-  const challengeSpeed = Math.hypot(defender.vx, defender.vy);
-  if (challengeSpeed > 30) {
-    ball.vx = (defender.vx / challengeSpeed) * 90;
-    ball.vy = (defender.vy / challengeSpeed) * 90;
-  } else {
-    ball.vx = Math.cos(away) * 90;
-    ball.vy = Math.sin(away) * 90;
+// Defenders (and a keeper closing down a dribbler) poke the ball loose.
+// A successful tackle leaves the carrier unable to re-trap for a short
+// window, so the ball genuinely turns over instead of bouncing straight back.
+export function tryTackles(state) {
+  const ball = state.ball;
+  const carrier = ball.owner;
+  if (!carrier) return null;
+  // Just after a kick-off the taker cannot be tackled yet: the other side
+  // has to give them a beat to play the ball first.
+  if (state.time < state.tackleGraceUntil) return null;
+  const now = state.time;
+  const diff = state.diff;
+  for (const p of state.players) {
+    if (p.team === carrier.team) continue;
+    if (p.tackleCd > now) continue;
+    const d = dist(p.x, p.y, carrier.x, carrier.y);
+    const reach = TUNING.tackleRadius + (p.role === 'GK' ? 6 : 0);
+    if (d > reach) continue;
+    p.tackleCd = now + TUNING.tackleCooldown;
+    if (!state.rng.chance(diff.tackle)) continue;
+    // Poke it loose, away from the carrier, roughly toward the tackler's goal.
+    const away = carrier.team === 'home';
+    const gx = away ? PITCH_W : 0;
+    const ang = Math.atan2(PITCH_H / 2 - carrier.y, gx - carrier.x) + state.rng.range(-0.7, 0.7);
+    ball.owner = null;
+    ball.x = carrier.x;
+    ball.y = carrier.y;
+    ball.z = 0;
+    ball.vx = Math.cos(ang) * 280;
+    ball.vy = Math.sin(ang) * 280;
+    ball.vz = 60;
+    ball.lastTouch = p.team;
+    ball.kickedBy = p;
+    carrier.noTrapUntil = now + TUNING.tackleNoTrap;
+    p.noTrapUntil = now + 0.12;
+    return { type: 'tackle', player: p, carrier };
   }
-  ball.lastTouch = defender.team;
-  ball.noTrapPlayer = carrier;
-  ball.noTrapTimer = 0.45;
-  return true;
+  return null;
 }
